@@ -513,12 +513,31 @@ function review(){const t=day(),all=UNITS.filter(u=>st.done[u.id]||u===nextUnit(
 
 /* ---- AI conversation ---- */
 let sample=null,sampleReady=false;
-const NOAI='المحادثة الذكية مش متاحة في النسخة دي. افتح رابط التطبيق من Chrome وانت مسجل دخول بحساب Claude. باقي التطبيق شغال عادي.';
-(async()=>{try{sample=window.claude?await window.claude.use('sample'):null}catch(e){}sampleReady=true;const n=$('#ainote');if(n&&!sample)n.textContent=NOAI})();
+const NOAI='التصحيح بالـ AI مش متاح على الرابط ده. باقي التطبيق شغال عادي.';
+(async()=>{try{sample=window.claude?await window.claude.use('sample'):null}catch(e){}sampleReady=true;if(!sample&&$('#ainote'))talk()})();
 const SC=[['تعارف ودردشة','friendly small talk'],['في المطعم','you are a waiter, he is the guest'],['عند الدكتور','you are a GP, he is the patient'],['تأجير شقة','you are a landlord, he wants to rent'],['مقابلة شغل','you interview him for a dentist job'],['عيادة: أنت الدكتور','you are a dental patient, he is your dentist'],['امتحان Fachsprache','exam simulation: you are a patient with a detailed dental history, he is the dentist taking the anamnesis, explaining diagnosis and options'],['كول سنتر: عميل زعلان','you are an upset telecom customer, he is the call centre agent'],['كول سنتر: عطل نت','you are a telecom customer whose internet is down, he is the agent'],['نقاش في موضوع','debate a current everyday topic']];
 let chat=Object.assign({sc:0,lv:'A1',h:[],good:0},st.chat||{}),busy=false,auto=true;
 const keep=()=>{st.chat={sc:chat.sc,lv:chat.lv,h:chat.h.slice(-30),good:chat.good,draft:chat.draft||''};save()};
-function talk(){app.innerHTML=`<h2>💬 اتكلم يا عمرو</h2><div class="card"><div class="row"><select id="sc" aria-label="الموقف">${SC.map((s,i)=>`<option value="${i}" ${i==chat.sc?'selected':''}>${s[0]}</option>`).join('')}</select><select id="cl" aria-label="المستوى">${LV.map(l=>`<option ${l==chat.lv?'selected':''}>${l}</option>`).join('')}</select><button class="pri" id="st">ابدأ محادثة جديدة</button></div><label class="mute"><input type="checkbox" id="au" ${auto?'checked':''}> شغّل صوت الرد تلقائي</label><div class="mute" id="ainote">${sampleReady&&!sample?NOAI:'دوس 🎤 واتكلم ألماني. هيتكتب كلامك، وتحت رد المحادثة هتلاقي الإنجليزي كلمة كلمة.'}</div></div><div id="log"></div><div class="composer"><div id="live" class="de mute"></div><textarea id="in" rows="2" placeholder="Schreib oder sprich auf Deutsch…" aria-label="رسالتك">${esc(chat.draft||'')}</textarea><div class="row"><button id="mic" class="gold">🎤 اتكلم</button><button class="pri" id="snd">ابعت</button></div><div id="cs" class="mute"></div></div>`;
+/* guided voice conversation: works on any host, no account */
+let gs=0,gr=1;
+const scenes=()=>[...UNITS.map(u=>[`${u.lv} · ${u.t}`,u.dlg]),...Object.entries(DDLG).map(([k,d])=>['🦷 '+k,d]),...Object.entries(CDLG).map(([k,d])=>['🎧 '+k,d])];
+function guided(){const S=scenes();let i=0,sum=0,n=0;
+ app.innerHTML=`<h2>💬 اتكلم يا عمرو</h2><div class="card"><div class="row"><select id="gsc" aria-label="الموقف">${S.map((s,j)=>`<option value="${j}" ${j==gs?'selected':''}>${s[0]}</option>`).join('')}</select><select id="grl" aria-label="دورك"><option value="1" ${gr==1?'selected':''}>أنا بارد</option><option value="0" ${gr==0?'selected':''}>أنا ببدأ</option></select><button class="pri" id="gst">ابدأ</button></div><p class="mute">هتسمع جملة، وترد بصوتك بالجملة المطلوبة، ويتقارن كلامك بيها كلمة كلمة.</p></div><div id="glog"></div>`;
+ $('#gsc').onchange=e=>{gs=+e.target.value;hideSub();guided()};$('#grl').onchange=e=>{gr=+e.target.value;hideSub();guided()};
+ const log=()=>$('#glog');
+ function step(){if(!log())return;const d=S[gs][1];
+  if(i>=d.length){log().insertAdjacentHTML('beforeend',`<div class="card c"><div class="big">🏆</div><p>خلصت المحادثة يا عمرو!${n?' متوسط نطقك '+Math.round(sum/n)+'%':''}</p></div>`);cheer('برافو يا عمرو! 🎉',true);return}
+  const [de,ar]=d[i],en=EN[de]||'';
+  if(i%2!==(gr?0:1)){log().insertAdjacentHTML('beforeend',`<div class="msg ai"><div class="de">${de}</div><div class="de en">${en}</div><div class="mute">${ar}</div>${spk(de)}</div>`);say(de);i++;step();return}
+  const el=document.createElement('div');el.className='msg me';
+  el.innerHTML=`<div class="mute">دورك: قول</div><div class="de"><b>${de}</b></div><div class="de mute">${en}</div><div class="mute">${ar}</div><div class="row">${spk(de)}<button class="gold" data-mic>🎤 قول</button><button data-next>التالي</button></div><div class="res"></div>`;
+  log().append(el);el.scrollIntoView({block:'nearest'});
+  const res=el.querySelector('.res');let best=null;
+  el.querySelector('[data-mic]').onclick=()=>{res.textContent='🎙️ سامعك…';listen({live:h=>res.textContent=h,done:h=>{const s=score(de,h),said=norm(h);best=Math.max(best||0,s);mark(s>=70);if(s>=70)xp(3);else addErr(h,de,'نطق في المحادثة');
+    res.innerHTML=`<div class="${s>=70?'ok':'bad'}">${s}% ${s>=70?'برافو يا عمرو!':'قربت يا عمرو، جرب تاني'}</div><div class="de">${de.split(' ').map(w=>`<span class="${norm(w).every(x=>said.includes(x))?'ok':'bad'}">${w}</span>`).join(' ')}</div><div class="mute">سمعتك: <span class="de">${esc(h)}</span></div>`},fail:m=>res.textContent=m})};
+  el.querySelector('[data-next]').onclick=e=>{stopMic();if(best!=null){sum+=best;n++}el.querySelectorAll('[data-mic],[data-next]').forEach(x=>x.remove());i++;step()}}
+ $('#gst').onclick=()=>{log().innerHTML='';i=sum=n=0;step()}}
+function talk(){if(sampleReady&&!sample){guided();return}app.innerHTML=`<h2>💬 اتكلم يا عمرو</h2><div class="card"><div class="row"><select id="sc" aria-label="الموقف">${SC.map((s,i)=>`<option value="${i}" ${i==chat.sc?'selected':''}>${s[0]}</option>`).join('')}</select><select id="cl" aria-label="المستوى">${LV.map(l=>`<option ${l==chat.lv?'selected':''}>${l}</option>`).join('')}</select><button class="pri" id="st">ابدأ محادثة جديدة</button></div><label class="mute"><input type="checkbox" id="au" ${auto?'checked':''}> شغّل صوت الرد تلقائي</label><div class="mute" id="ainote">${sampleReady&&!sample?NOAI:'دوس 🎤 واتكلم ألماني. هيتكتب كلامك، وتحت رد المحادثة هتلاقي الإنجليزي كلمة كلمة.'}</div></div><div id="log"></div><div class="composer"><div id="live" class="de mute"></div><textarea id="in" rows="2" placeholder="Schreib oder sprich auf Deutsch…" aria-label="رسالتك">${esc(chat.draft||'')}</textarea><div class="row"><button id="mic" class="gold">🎤 اتكلم</button><button class="pri" id="snd">ابعت</button></div><div id="cs" class="mute"></div></div>`;
  $('#sc').onchange=e=>{chat={sc:+e.target.value,lv:chat.lv,h:[],good:0};keep();hideSub();draw()};$('#cl').onchange=e=>{chat.lv=e.target.value;keep()};$('#au').onchange=e=>auto=e.target.checked;
  $('#st').onclick=()=>{if(busy)return;chat={sc:chat.sc,lv:chat.lv,h:[],good:0};keep();draw();turn(null)};
  $('#in').oninput=e=>{chat.draft=e.target.value;keep()};
@@ -546,7 +565,7 @@ Return only JSON: {"reply":"German","words":[{"d":"each word of reply in order w
   c.h.push(m);if(c===chat){keep();draw();if($('#cs'))$('#cs').textContent='';if(route==='chat'){if(auto)playAI(m);$('#log')&&$('#log').lastElementChild.scrollIntoView({block:'nearest'})}}}
  catch(e){if(text){c.h.pop();c.draft=text;if($('#in'))$('#in').value=text;draw()}if($('#cs'))$('#cs').textContent=e&&e.code==='rate_limited'?'وصلت لحد الاستخدام في حساب Claude. استنى شوية وجرب.':e&&e.code==='not_granted'?NOAI:'الرد موصلش. دوس ابعت أو ابدأ تاني.'}
  busy=false}
-function startRole(sc,level){chat={sc,lv:level,h:[],good:0};keep();go('chat')}
+function startRole(sc,level){gs=UNITS.length+(sc>=7?Object.keys(DDLG).length:0);chat={sc,lv:level,h:[],good:0};keep();go('chat')}
 
 /* ---- dentistry ---- */
 const TN={1:['mittlerer Schneidezahn','central incisor'],2:['seitlicher Schneidezahn','lateral incisor'],3:['Eckzahn','canine'],4:['erster Prämolar','first premolar'],5:['zweiter Prämolar','second premolar'],6:['erster Molar','first molar'],7:['zweiter Molar','second molar'],8:['Weisheitszahn','wisdom tooth']};
@@ -643,7 +662,7 @@ function index(){const sec=(t,h)=>`<details class="card"><summary><b>${t}</b></s
   $$('#il details').forEach((d,i)=>d.open=!!q||i==0);
   on('#il [data-u]',b=>{const u=UNITS.find(u=>u.id==b.dataset.u);route='course';lv=u.lv;nav();lesson(u,0)})};
  $('#q').oninput=draw;draw()}
-function help(){const steps=[['1','افتح الرابط في Chrome وانت مسجل دخول بحساب Claude.'],['2','ضيفه على الشاشة الرئيسية: من قائمة Chrome ⋮ اختار Add to Home screen. في الآيفون من زرار المشاركة.'],['3','من "الكورس" ابدأ A1 بالترتيب: كلمات، جرامر، محادثة، قصة، تمرين.'],['4','دوس 🔊 على أي حاجة: هتسمعها ويظهر تحت الألماني والإنجليزي كلمة ورا كلمة.'],['5','في "المحادثة" دوس 🎤 واسمح بالمايك. الصفحة ممكن تعمل إعادة تحميل أول مرة، فدوس المايك تاني.'],['6','راجع "بطاقات المراجعة" و"دفتر أخطائي" كل يوم، وتابع الرسم في "تقدمك".']];
+function help(){const steps=[['1',window.claude?'افتح الرابط في Chrome وانت مسجل دخول بحساب Claude.':'افتح الرابط في Chrome. مش محتاج أي حساب.'],['2','ضيفه على الشاشة الرئيسية: من قائمة Chrome ⋮ اختار Add to Home screen. في الآيفون من زرار المشاركة.'],['3','من "الكورس" ابدأ A1 بالترتيب: كلمات، جرامر، محادثة، قصة، تمرين.'],['4','دوس 🔊 على أي حاجة: هتسمعها ويظهر تحت الألماني والإنجليزي كلمة ورا كلمة.'],['5','في "المحادثة" اختار موقف، ودوس 🎤 واسمح بالمايك. ولو الصفحة حمّلت من جديد أول مرة، دوس المايك تاني.'],['6','راجع "بطاقات المراجعة" و"دفتر أخطائي" كل يوم، وتابع الرسم في "تقدمك".']];
  app.innerHTML=`<h2>❓ كيف تستخدم التطبيق</h2>${steps.map(([n,t])=>`<div class="card row"><b class="num">${n}</b><div class="grow">${t}</div></div>`).join('')}
  <div class="card"><b>خطة 30 دقيقة في اليوم</b><ul><li>5 د مراجعة بطاقات</li><li>10 د درس</li><li>5 د قصة مصورة وترديد</li><li>5 د محادثة</li><li>5 د لعبة</li></ul></div>
  <div class="card"><b>جرب الصوت والمايك</b><div class="row"><button class="pri" id="t1">🔊 جرب الصوت</button><button class="gold" id="t2">🎤 جرب المايك</button></div><p id="tr" class="mute">قول: Hallo, wie geht es dir?</p></div>
